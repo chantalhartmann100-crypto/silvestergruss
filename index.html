@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ein Silvestergruß für dich</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; overflow: hidden; background: #050818; color: #fdf0d0; font-family: 'Caveat', cursive; }
+  canvas { display: block; cursor: pointer; touch-action: none; }
+  #text { position: fixed; top: 6%; width: 100%; text-align: center; pointer-events: none; text-shadow: 0 0 14px #000; }
+  h1 { margin: 0 16px; font-size: clamp(34px, 8vw, 72px); }
+  p { margin: 4px 16px; font-size: 26px; }
+</style>
+</head>
+<body>
+<div id="text"><h1 id="titel">Frohes neues Jahr!</h1><p id="gruss">wünscht Familie Banken</p></div>
+<canvas id="himmel" aria-label="Eine Rakete. Taste 1 zündet sie."></canvas>
+
+<script>
+const canvas = document.getElementById("himmel");
+const g = canvas.getContext("2d");
+const FARBEN = ["#ff4d6d", "#4cc9f0", "#9ef01a", "#ffb703", "#c77dff"];
+const foto = new Image();
+foto.src = "hintergrund.jpg";        // optional: eigenes Foto in denselben Ordner legen
+
+let breite, hoehe, boden;
+let raketen = [], funken = [], rauch = [], sterne = [], haeuser = [];
+let kamera = 0;                      // wie weit wir nach oben schauen
+let blitz = 0, nachschauen = 0;
+let ziffern = [], schnee = [], stadtlicht = 0, stadtfarbe = "#000";
+
+// ---------- 1. Szene aufbauen ----------
+function zufall(a, b) { return a + Math.random() * (b - a); }
+
+function aufbauen() {
+  breite = canvas.width = window.innerWidth;
+  hoehe = canvas.height = window.innerHeight;
+  boden = hoehe - 80;
+  sterne = [];
+  for (let i = 0; i < 220; i++) sterne.push({ x: zufall(0, breite), y: zufall(-hoehe, boden) });
+  haeuser = [];
+  for (let x = 0; x < breite; ) {
+    const b = zufall(70, 130), h = zufall(90, 200), fenster = [];
+    for (let fx = 12; fx < b - 18; fx += 24)
+      for (let fy = 16; fy < h - 22; fy += 32)
+        fenster.push({ x: fx, y: fy, an: Math.random() < 0.15 });
+    haeuser.push({ x, b, h, fenster });
+    x += b + 2;
+  }
+  schnee = [];
+  for (let i = 0; i < 120; i++)
+    schnee.push({ x: zufall(0, breite), y: zufall(0, hoehe), r: zufall(0.6, 2.2) });
+  neueRaketen();
+}
+
+function neueRaketen() {
+  ziffern = [];
+  raketen = [{ farbe: FARBEN[0], x: breite / 2, y: boden - 50, zustand: "wartet", schnur: 1 }];
+}
+
+// ---------- 2. Zeichen-Helfer ----------
+function rechteck(farbe, x, y, b, h) { g.fillStyle = farbe; g.fillRect(x, y, b, h); }
+function kreis(farbe, x, y, r) { g.fillStyle = farbe; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+function verlauf(x1, y1, x2, y2, ...farben) {
+  const v = g.createLinearGradient(x1, y1, x2, y2);
+  farben.forEach((f, i) => v.addColorStop(i / (farben.length - 1), f));
+  return v;
+}
+function leuchten(x, y, r, farbe) {
+  const v = g.createRadialGradient(x, y, 0, x, y, r);
+  v.addColorStop(0, farbe);
+  v.addColorStop(1, "transparent");
+  kreis(v, x, y, r);
+}
+// Spitze der Zündschnur: wird beim Abbrennen kürzer
+function lunte(r) { return { x: r.x + 26 * r.schnur, y: r.y + 4 + 14 * r.schnur }; }
+
+// ---------- 3. Zeichnen ----------
+function zeichneKulisse() {
+  rechteck(verlauf(0, 0, 0, hoehe, "#050818", "#111b45", "#3b2a55"), 0, 0, breite, hoehe);
+  if (foto.naturalWidth) {
+    const s = Math.max(breite / foto.width, hoehe * 2 / foto.height);
+    g.drawImage(foto, (breite - foto.width * s) / 2, hoehe + kamera - foto.height * s, foto.width * s, foto.height * s);
+  } else {
+    for (const s of sterne) rechteck("#cfd8ff", s.x, s.y + kamera * 0.5, 1.5, 1.5);
+    leuchten(breite - 70, 70 + kamera * 0.3, 70, "rgba(255,244,200,0.35)");
+    kreis("#f4ecd0", breite - 70, 70 + kamera * 0.3, 22);
+  }
+}
+
+function zeichneStrasse() {
+  if (!foto.naturalWidth) for (const h of haeuser) {
+    const oben = boden - h.h;
+    rechteck("#0a0e22", h.x, oben, h.b, h.h);
+    rechteck("#dfe6f2", h.x, oben - 5, h.b, 6);             // Schnee auf dem Dach
+    g.globalAlpha = stadtlicht * 0.3;                       // Widerschein des Feuerwerks
+    rechteck(stadtfarbe, h.x, oben, h.b, h.h);
+    g.globalAlpha = 1;
+    for (const f of h.fenster) rechteck(f.an ? "#f2b84b" : "#1a2040", h.x + f.x, oben + f.y, 10, 14);
+  }
+  rechteck(verlauf(0, boden, 0, hoehe, "#3a3d52", "#14151f"), 0, boden, breite, 80);
+  rechteck("#e8eefc", 0, boden, breite, 6);
+}
+
+function zeichneRakete(r) {
+  if (r.zustand === "weg") return;
+  rechteck("#c89f73", r.x - 2, r.y, 3, 60);
+  rechteck(verlauf(r.x - 11, 0, r.x + 11, 0, "#333", r.farbe, "#fff", r.farbe, "#333"), r.x - 11, r.y - 46, 22, 50);
+  g.fillStyle = "#e0a030";
+  g.beginPath(); g.moveTo(r.x - 14, r.y - 46); g.lineTo(r.x, r.y - 74); g.lineTo(r.x + 14, r.y - 46); g.fill();
+  if (r.zustand !== "fliegt") {
+    const s = lunte(r);
+    g.strokeStyle = "#d9c7a0"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(r.x, r.y + 4); g.lineTo(s.x, s.y); g.stroke();
+    if (r.zustand === "brennt") leuchten(s.x, s.y, zufall(8, 18), "#ffd166");
+  }
+}
+
+// ---------- 4. Feuerwerk ----------
+function funke(x, y, vx, vy, farbe, teilt = false) {
+  funken.push({ x, y, vx, vy, farbe, teilt, leben: zufall(0.8, 1.2) });
+}
+
+// anzahl = wie viele Funken, kraft = wie weit sie fliegen
+function explodieren(x, y, farbe, anzahl, kraft) {
+  for (let i = 0; i < anzahl; i++) {
+    const w = zufall(0, 7), ring = i % 3 === 0;
+    const t = ring ? kraft : zufall(0, kraft * 0.8);
+    // jeder zehnte Funke zerplatzt später noch einmal
+    funke(x, y, Math.cos(w) * t, Math.sin(w) * t, ring ? "#fff4c2" : farbe, i % 10 === 0);
+  }
+  blitz = 0.2;
+  stadtlicht = 1;
+  stadtfarbe = farbe;
+  for (const h of haeuser)                        // mehr Fenster gehen an
+    for (const f of h.fenster) if (Math.random() < 0.08) f.an = true;
+}
+
+function knistern(f) {
+  const farbe = FARBEN[Math.floor(zufall(0, FARBEN.length))];
+  for (let i = 0; i < 12; i++) funke(f.x, f.y, zufall(-2.5, 2.5), zufall(-2.5, 2.5), farbe);
+}
+
+// schreibt den Text unsichtbar und merkt sich, wo Pixel sind
+function schreibeMitFunken(text, x, y) {
+  const c = document.createElement("canvas");
+  c.width = breite; c.height = hoehe;
+  const k = c.getContext("2d");
+  const groesse = Math.min(breite * 0.3, 220);
+  k.font = "bold " + groesse + "px Georgia";
+  k.textAlign = "center"; k.textBaseline = "middle";
+  k.fillText(text, breite / 2, hoehe / 2);
+  const pixel = k.getImageData(0, 0, breite, hoehe).data;
+  const abstand = Math.max(5, Math.round(groesse / 30));
+  ziffern = [];
+  for (let py = 0; py < hoehe; py += abstand)
+    for (let px = 0; px < breite; px += abstand)
+      if (pixel[(py * breite + px) * 4 + 3] > 128)          // hier ist Schrift
+        ziffern.push({ x, y, zielX: px, zielY: py - hoehe, leben: 330 });
+}
+
+function finale(x, y) {
+  explodieren(x, y, FARBEN[0], 260, 9);                       // 1. große Explosion
+  for (let i = 1; i <= 8; i++) {                              // 2. Wellen
+    setTimeout(() => explodieren(x + zufall(-0.35, 0.35) * breite, y + zufall(-0.2, 0.25) * hoehe,
+                                 FARBEN[i % FARBEN.length], 110, zufall(4, 7)), 500 + i * 380);
+  }
+  setTimeout(() => {                                          // 3. Funken werden zu 2027
+    explodieren(x, -hoehe / 2, "#ffd166", 120, 8);
+    schreibeMitFunken("2027", breite / 2, -hoehe / 2);
+  }, 4600);
+  setTimeout(() => {                                          // 4. Gruß
+    document.getElementById("titel").textContent = "Frohes neues Jahr!";
+    document.getElementById("gruss").textContent = "Viel Glück und Gesundheit!";
+  }, 6000);
+  nachschauen = 680;
+  setTimeout(neueRaketen, 12500);
+}
+
+function zuenden(r) { if (r && r.zustand === "wartet") r.zustand = "brennt"; }
+
+// ---------- 5. Schleife ----------
+let letzte = 0;
+function animieren(jetzt) {
+  requestAnimationFrame(animieren);
+  if (jetzt - letzte < 15) return;
+  letzte = jetzt;
+
+  for (const r of raketen) {
+    const s = lunte(r);
+    if (r.zustand === "wartet") {
+      // wartet auf den Mausklick
+    } else if (r.zustand === "brennt") {
+      r.schnur -= 0.012;
+      funke(s.x, s.y, zufall(-1, 1), zufall(-1, 1), "#ffd166");
+      if (r.schnur <= 0) r.zustand = "fliegt";
+    } else if (r.zustand === "fliegt") {
+      r.y -= hoehe / 70;
+      funke(r.x, r.y + 60, zufall(-0.7, 0.7), zufall(1, 3), "#ffb02e");
+      rauch.push({ x: r.x, y: r.y + 65, leben: 1 });
+      if (r.y < -hoehe * 0.6) {
+        r.zustand = "weg";
+        finale(r.x, r.y);
+      }
+    }
+  }
+
+  // Kamera schwingt weich nach oben und wieder zurück
+  const oben = nachschauen-- > 0 || raketen.some(r => r.zustand === "fliegt");
+  kamera += ((oben ? hoehe : 0) - kamera) * 0.05;
+
+  zeichneKulisse();
+  g.save();
+  g.translate(0, kamera);            // ab hier verschiebt die Kamera alles
+  zeichneStrasse();
+  for (const p of rauch) {
+    p.leben -= 0.012;
+    kreis("rgba(180,185,200," + Math.max(p.leben, 0) * 0.12 + ")", p.x, p.y, 20 - p.leben * 14);
+  }
+  raketen.forEach(zeichneRakete);
+  g.globalCompositeOperation = "lighter";      // Farben leuchten beim Überlappen
+  for (const f of funken) {
+    f.x += f.vx; f.y += f.vy;
+    f.vx *= 0.97; f.vy = f.vy * 0.97 + 0.06;
+    f.leben -= 0.011;
+    if (f.teilt && f.leben < 0.45) { f.teilt = false; knistern(f); }
+    g.globalAlpha = Math.max(Math.min(f.leben, 1), 0);
+    g.strokeStyle = f.farbe; g.lineWidth = 2.5;
+    g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(f.x - f.vx * 4, f.y - f.vy * 4); g.stroke();
+  }
+  for (const z of ziffern) {
+    z.x += (z.zielX - z.x) * 0.06;    // wie bei der Kamera: weich ans Ziel
+    z.y += (z.zielY - z.y) * 0.06;
+    z.leben--;
+    g.globalAlpha = Math.max(Math.min(z.leben / 80, 1), 0);
+    kreis(Math.random() < 0.1 ? "#fff" : "#ffd166", z.x, z.y, zufall(1.5, 2.8));
+  }
+  ziffern = ziffern.filter(z => z.leben > 0);
+  g.restore();                        // setzt Kamera, Alpha und Modus zurück
+  funken = funken.filter(f => f.leben > 0);
+  rauch = rauch.filter(p => p.leben > 0);
+  for (const f of schnee) {
+    f.y += f.r * 0.4;
+    f.x += Math.sin(f.y / 40) * 0.3;
+    if (f.y > hoehe) f.y = -5;
+    kreis("rgba(255,255,255,0.7)", f.x, f.y, f.r);
+  }
+  stadtlicht *= 0.95;
+  if (blitz > 0.01) { rechteck("rgba(255,230,200," + blitz + ")", 0, 0, breite, hoehe); blitz *= 0.85; }
+}
+
+// ---------- 6. Eingaben ----------
+canvas.addEventListener("pointerdown", e => {
+  const r = raketen[0];
+  if (Math.abs(e.clientX - r.x) < 40 && e.clientY > r.y - 80 && e.clientY < r.y + 70) zuenden(r);
+});
+window.addEventListener("keydown", e => zuenden(raketen[e.key - 1]));
+window.addEventListener("resize", aufbauen);
+aufbauen();
+requestAnimationFrame(animieren);
+</script>
+</body>
+</html>
